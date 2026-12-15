@@ -1,0 +1,14 @@
+/.venv/
+/build/
+/dist/
+*.spec
+__pycache__/
+*.py[cod]
+.ruff_cache/
+*.vpk
+*.dem
+*.exe
+*.dll
+*.zip
+*.log
+.env
