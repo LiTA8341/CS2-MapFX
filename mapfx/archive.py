@@ -17,8 +17,11 @@ HEADER = struct.Struct("<7I")
 RECORD = struct.Struct("<IHHIIH")
 INLINE = 0x7FFF
 SIGNATURE = 0x55AA1234
-PACK_HASH = "5f1a93b60a4a1a024b8a08bf7ce8adc9cb3468209262beac08ebc028d4bf7aee"
-PACK_BYTES = 287171795
+LAYERED_BYTES = 307871108
+PACK_HASHES = {
+    287171795: "5f1a93b60a4a1a024b8a08bf7ce8adc9cb3468209262beac08ebc028d4bf7aee",
+    LAYERED_BYTES: "def96e84b68af428538239a9ed0951d4b2b0755d6a9344051bb402e75a736c8d",
+}
 PACK_NAME = "map_visual_effects.vpk"
 NESTED = ("materials/" + PACK_NAME, PACK_NAME)
 BLOCK = 2**20
@@ -160,25 +163,35 @@ class VPK:
 
 def inner_key(outer):
     for key in NESTED:
-        if key in outer.entries and outer.entries[key].size == PACK_BYTES:
+        if key in outer.entries and outer.entries[key].size in PACK_HASHES:
             return key
     raise ValueError("没有找到兼容的 Map Visual Effects Pack。")
+
+
+def pack_size(path):
+    """Lightweight format hint only. Pack always checks the full payload hash."""
+    size = path.stat().st_size
+    if size in PACK_HASHES:
+        return size
+    outer = VPK(path, set(NESTED))
+    return outer.entries[inner_key(outer)].size
 
 
 class Pack:
     """Only a pinned, verified resource pack can supply build inputs."""
 
     def __init__(self, path, temp):
-        if path.stat().st_size == PACK_BYTES:
-            require(file_hash(path) == PACK_HASH, "资源包版本不匹配或下载损坏。")
-        else:
+        size = path.stat().st_size
+        if size not in PACK_HASHES:
             outer = VPK(path, set(NESTED))
             name = inner_key(outer)
+            size = outer.entries[name].size
             path = temp / PACK_NAME
             with path.open("xb") as f:
                 for data in outer.blocks(name):
                     f.write(data)
-            require(file_hash(path) == PACK_HASH, "工坊资源包版本不匹配或下载损坏。")
+        require(file_hash(path) == PACK_HASHES[size], "资源包版本不匹配或下载损坏。")
+        self.layered = size == LAYERED_BYTES
         self.archive = VPK(path)
         self.files = json.loads(self.archive.read("mapfx/index.json"))["files"]
 

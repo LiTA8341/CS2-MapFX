@@ -1,0 +1,77 @@
+"""MapFX scene tokens shared by the editor, export and offline launch."""
+
+import re
+from dataclasses import dataclass
+
+from .archive import require
+
+LIGHT = dict(day="原版", rain="阴天", snow="冬日", night_storm="夜景")
+SURFACE = dict(dry="原始", wet="湿地", snow="积雪")
+LEVEL = {0: "关闭", 1: "普通", 2: "加强"}
+PRESETS = dict(
+    default="day.dry.000",
+    rain="rain.wet.100",
+    snow="snow.snow.010",
+    night_storm="night_storm.wet.101",
+    downpour="rain.wet.200",
+    thunderstorm="night_storm.wet.202",
+    sleet="rain.wet.110",
+    blizzard="snow.snow.020",
+    thundersnow="night_storm.wet.222",
+)
+
+
+@dataclass(frozen=True)
+class Scene:
+    light: str
+    surface: str
+    rain: int
+    snow: int
+    bolt: int
+
+    def __post_init__(self):
+        require(
+            self.light in LIGHT
+            and self.surface in SURFACE
+            and all(type(x) is int and x in LEVEL for x in (self.rain, self.snow, self.bolt)),
+            "环境、地表或粒子档位无效。",
+        )
+
+    @property
+    def token(self):
+        return f"{self.light}.{self.surface}.{self.rain}{self.snow}{self.bolt}"
+
+    def encode(self, legacy=False):
+        if self.token == PRESETS["default"]:
+            return "default"
+        if legacy:
+            for key, token in PRESETS.items():
+                if token == self.token:
+                    return key
+            raise ValueError("此组合需要新版工坊资源包，请更新或选择旧版预设。")
+        return "fx2." + self.token
+
+    def profile(self, catalog):
+        # Only rain changes rain traces. The other emitters can use the off particle.
+        hosts = 7 if self.rain else 6
+        mask = hosts + (8 if self.surface == "snow" else 0)
+        pair = f"{self.light}-{self.surface}"
+        output = catalog["outputs"][f"{pair}-{hosts}"]
+        require(output.get("status") == "validated", "该地图组合尚未验证。")
+        return dict(
+            status=output["status"],
+            main_source={**catalog["source"], **output},
+            loose_outer_replacements=[
+                catalog["entities"][f"{self.light}-{mask}"],
+                *catalog["ground"][pair],
+            ],
+        )
+
+
+def decode(weather):
+    token = "fx2." + PRESETS[weather] if weather in PRESETS else weather
+    match = re.fullmatch(r"fx2\.([a-z_]+)\.([a-z]+)\.([012])([012])([012])", token)
+    if not match:
+        raise ValueError("无法识别的天气组合。")
+    light, surface, *levels = match.groups()
+    return Scene(light, surface, *map(int, levels))

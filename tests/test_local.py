@@ -41,8 +41,9 @@ class LocalTests(unittest.TestCase):
         )
         part.write_bytes(self.pack[2:])
         with (
-            patch.object(archive, "PACK_BYTES", len(self.pack)),
-            patch.object(archive, "PACK_HASH", hashlib.sha256(self.pack).hexdigest()),
+            patch.dict(
+                archive.PACK_HASHES, {len(self.pack): hashlib.sha256(self.pack).hexdigest()}
+            ),
         ):
             self.assertEqual(discover([self.root], self.root), (None, outer))
             self.assertEqual(Pack(outer, self.root).files, {})
@@ -53,7 +54,10 @@ class LocalTests(unittest.TestCase):
     def test_bad_package(self):
         path = self.root / "broken.vpk"
         path.write_bytes(self.pack)
-        with patch.object(archive, "PACK_BYTES", len(self.pack)), self.assertRaises(ValueError):
+        with (
+            patch.dict(archive.PACK_HASHES, {len(self.pack): "bad"}),
+            self.assertRaises(ValueError),
+        ):
             Pack(path, self.root)
         with self.assertRaises(ValueError):
             VPK(self.pack[:-2]).read("mapfx/index.json")

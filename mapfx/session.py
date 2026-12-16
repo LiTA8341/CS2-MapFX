@@ -12,8 +12,9 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from .archive import NESTED, PACK_BYTES, PACK_NAME, VPK, Pack, inner_key, require
-from .effects import BASE, GROUND, MAPS, WEATHER, compose
+from .archive import LAYERED_BYTES, PACK_NAME, Pack, pack_size, require
+from .effects import GROUND, MAPS, compose
+from .scene import decode
 
 
 def steam_libraries():
@@ -65,8 +66,14 @@ def discover(libraries=None, app=None):
             break
         except (OSError, ValueError):
             pass
-    if (app / PACK_NAME).is_file():
-        return game, app / PACK_NAME
+    # A loose legacy file next to the app must not hide a newer Workshop copy.
+    try:
+        if (app / PACK_NAME).is_file():
+            pack = app / PACK_NAME
+            if pack_size(pack) == LAYERED_BYTES:
+                return game, pack
+    except (OSError, ValueError, struct.error):
+        pack = None
     for root in roots:
         workshop = root / "steamapps/workshop/content/730"
         for item in workshop.glob("*"):
@@ -80,18 +87,16 @@ def discover(libraries=None, app=None):
                 try:
                     if not candidate.is_file():
                         continue
-                    if candidate.name == PACK_NAME and candidate.stat().st_size == PACK_BYTES:
+                    if pack_size(candidate) == LAYERED_BYTES:
                         return game, candidate
-                    if candidate.name.endswith("_dir.vpk"):
-                        inner_key(VPK(candidate, set(NESTED)))
-                        return game, candidate
+                    pack = pack or candidate
                 except (OSError, ValueError, struct.error):
                     continue
     return game, pack
 
 
 def launch_args(csgo, folder, name, weather, ground, demo=None):
-    require(name in MAPS and weather in WEATHER and ground in GROUND, "未知的地图或效果。")
+    require(name in MAPS and ground in GROUND, "未知的地图或效果。")
     require(
         folder.is_absolute() and not re.search(r'[;+"]|[\x00-\x1f]', str(folder)),
         "临时目录包含特殊字符。",
@@ -108,7 +113,7 @@ def launch_args(csgo, folder, name, weather, ground, demo=None):
         "+sv_lan",
         "1",
     ]
-    night = BASE.get(weather, weather) == "night_storm"
+    night = decode(weather).light == "night_storm"
     if night or ground != "default":
         args.extend(
             [

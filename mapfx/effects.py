@@ -7,6 +7,7 @@ import tarfile
 from pathlib import Path
 
 from .archive import VPK, Pack, build_map, check_key, file_hash, require, sha
+from .scene import decode
 from .snow import apply_delta
 
 MAPS = dict(
@@ -29,7 +30,7 @@ WEATHER = dict(
     blizzard="暴风雪",
     thundersnow="雷暴雨雪",
 )
-GROUND = dict(default="原始地面", waxed_reflection="打蜡反光", waxed_reflection_strong="加强反光")
+GROUND = dict(default="原始反光", waxed_reflection="打蜡反光", waxed_reflection_strong="加强反光")
 BASE = dict(
     downpour="rain",
     thunderstorm="night_storm",
@@ -75,6 +76,23 @@ def snow_files(pack, name):
 def stage_weather(pack, csgo, destination, name, base):
     root = f"weather_effects/{base}/"
     primary = pack.json(root + "manifest.json")["maps"][name]
+    snow = snow_files(pack, name) if base == "snow" else {}
+
+    def payload(key):
+        return snow[key] if base == "snow" else pack.read(root + key)
+
+    rebuild(csgo, destination, name, primary, payload)
+    if base == "rain":
+        return rain_effects(pack, csgo, name)
+    return visuals(pack, name, base, payload)
+
+
+def visuals(pack, name, base, payload):
+    rows = pack.json(f"weather_effects/{base}/visuals.json")["maps"][name]
+    return {row["target"]: checked(payload(row["payload"]), row["sha256"]) for row in rows}
+
+
+def rebuild(csgo, destination, name, primary, payload):
     path = csgo / "maps" / (name + ".vpk")
     digest = file_hash(path)
     for profile in [primary, *primary.get("source_variants", [])]:
@@ -88,11 +106,6 @@ def stage_weather(pack, csgo, destination, name, base):
     else:
         raise ValueError(f"{MAPS[name]} 的本机地图版本与资源包不匹配，请等待适配。")
     original = VPK(path)
-    snow = snow_files(pack, name) if base == "snow" else {}
-
-    def payload(key):
-        return snow[key] if base == "snow" else pack.read(root + key)
-
     replacements = {}
     for row in profile["loose_outer_replacements"]:
         key = row["entry_path"]
@@ -105,11 +118,6 @@ def stage_weather(pack, csgo, destination, name, base):
             body = payload(rel)
         replacements[key] = checked(body, row["payload_sha256"])
     build_map(original, destination / "maps" / path.name, replacements, info)
-
-    if base == "rain":
-        return rain_effects(pack, csgo, name)
-    rows = pack.json(root + "visuals.json")["maps"][name]
-    return {row["target"]: checked(payload(row["payload"]), row["sha256"]) for row in rows}
 
 
 def material(pack, name, effect):
@@ -124,6 +132,12 @@ def material(pack, name, effect):
 def rain_effects(pack, csgo, name):
     files = material(pack, name, "rain_puddles")
     files[DROPS] = pack.read("weather_effects/rain_particles/rain_single_128.vpcf_c")
+    files.update(overcast(csgo, name))
+    return files
+
+
+def overcast(csgo, name):
+    files = {}
     source = "lighting/postprocessing/de_train_prefab/de_train_postprocess.vpost_c"
     target = {
         "de_ancient": "de_ancient_postprocess_v1",
@@ -143,17 +157,22 @@ def rain_effects(pack, csgo, name):
 
 
 def compose(pack: Pack, csgo: Path, folder: Path, name, weather, ground, progress=lambda _: None):
-    require(name in MAPS and weather in WEATHER and ground in GROUND, "无法识别的预设。")
-    require(weather != "default" or ground != "default", "请至少选择一项天气或地面效果。")
+    require(name in MAPS and ground in GROUND, "无法识别的地图或反光档位。")
+    scene = decode(weather)
+    if weather not in WEATHER:
+        weather = scene.encode(legacy=not pack.layered)
+    require(weather != "default" or ground != "default", "请至少选择一项场景效果。")
     folder.mkdir()
-    base = BASE.get(weather, weather)
     files = {}
-    if base != "default":
+    if weather != "default":
         progress("校验原图，正在生成 " + MAPS[name] + " 副本…")
-        files = stage_weather(pack, csgo, folder, name, base)
+        if weather in WEATHER:
+            files = stage_weather(pack, csgo, folder, name, BASE.get(weather, weather))
+            for target, layer in LAYERS.get(weather, {}).items():
+                files[target] = pack.read("weather_effects/layers/" + layer + Path(target).suffix)
+        else:
+            files = stage_scene(pack, csgo, folder, name, scene)
     progress("正在组合粒子和地面材质…")
-    for target, layer in LAYERS.get(weather, {}).items():
-        files[target] = pack.read("weather_effects/layers/" + layer + Path(target).suffix)
     if ground != "default":
         files.update(material(pack, name, "waxed_reflection"))
         if ground == "waxed_reflection_strong":
@@ -170,3 +189,106 @@ def compose(pack: Pack, csgo: Path, folder: Path, name, weather, ground, progres
         with target.open("xb") as handle:
             handle.write(body)
     return len(files)
+
+
+SKIES = {
+    "de_dust2": ("materials/skybox/sky_de_dust2.vmat_c",),
+    "de_mirage": ("materials/skybox/sky_de_mirage.vmat_c",),
+    "de_nuke": ("materials/skybox/sky_de_nuke.vmat_c",),
+    "de_anubis": ("materials/skybox/sky_de_annubis.vmat_c",),
+    "de_cache": ("materials/de_cache/sky/de_cache_sky_001.vmat_c",),
+    "de_ancient": (
+        "materials/skybox/sky_hr_aztec_02_lighting.vmat_c",
+        "materials/skybox/sky_hr_aztec_02_v1.vmat_c",
+    ),
+    "de_inferno": (
+        "materials/skybox/test/s2_de_inferno_sky01.vmat_c",
+        "materials/skybox/skymodel_hosekwilkie_ref/"
+        "skymodel_hosekwilkie_albedo_0_30_turbidity_02_0_elevation_65_0.vmat_c",
+    ),
+}
+BOLT = "materials/nightstorm/bolt.vtex_c"
+
+
+def stage_scene(pack, csgo, folder, name, scene):
+    catalog = pack.json(f"weather_effects/scene_v2/{name}.json")
+    profile = scene.profile(catalog)
+    winter = snow_files(pack, name) if "snow" in (scene.light, scene.surface) else {}
+
+    def payload(key):
+        if key.startswith("snow/"):
+            return winter[key[5:]]
+        return pack.read("weather_effects/" + key)
+
+    rebuild(csgo, folder, name, profile, payload)
+    return scene_visuals(pack, csgo, name, scene, winter, payload)
+
+
+def scene_visuals(pack, csgo, name, scene, winter, payload):
+    files = {}
+    dark = scene.light == "night_storm"
+    wet = scene.surface == "wet"
+    if dark or wet or scene.bolt:
+        night = visuals(pack, name, "night_storm", lambda key: payload("night_storm/" + key))
+        if dark:
+            files.update(
+                {
+                    k: v
+                    for k, v in night.items()
+                    if not k.endswith(".vpcf_c") and "/ground_" not in k and k != BOLT
+                }
+            )
+        if wet:
+            donor = "outdoor_wet_v5" if name == "de_mirage" else name + "_mirage_storm_v1"
+            ground = {
+                k: v
+                for k, v in night.items()
+                if k.startswith(f"materials/rain_rework/{donor}/ground_")
+            }
+            require(ground, "资源包中缺少湿地材质。")
+            files.update(ground)
+        if scene.bolt:
+            files[BOLT] = night[BOLT]
+
+    sky = SKIES[name]
+    if winter:
+        for k, v in visuals(pack, name, "snow", winter.__getitem__).items():
+            if k.endswith(".vpcf_c") or k == "materials/particle/rain_streak.vtex_c":
+                continue
+            environment = k in sky or k.startswith(
+                ("materials/skybox/", "materials/effects/", "lighting/")
+            )
+            if (scene.light if environment else scene.surface) == "snow":
+                files[k] = v
+    if (wet and not dark) or scene.light == "rain":
+        for k, v in material(pack, name, "rain_puddles").items():
+            if k.endswith(".vpcf_c"):
+                continue
+            if scene.light == "rain" if k in sky else wet and not dark:
+                files[k] = v
+    if scene.light in ("rain", "snow"):
+        for alias in sky[1:]:
+            files.setdefault(alias, files[sky[0]])
+    if scene.light == "rain":
+        files.update(overcast(csgo, name))
+
+    off = payload("scene_v2/off.vpcf_c")
+    if scene.rain:
+        files[DROPS] = payload(
+            "layers/downpour.vpcf_c" if scene.rain == 2 else "rain_particles/rain_single_128.vpcf_c"
+        )
+    if scene.snow:
+        files[FLAKE] = payload("layers/snowflake.vtex_c")
+    for kind, heavy in (("core", "blizzard"), ("edge", "blizzard_edge")):
+        layer = "snow" if scene.snow == 1 else heavy
+        files[f"particles/insight_weather/flakes_{kind}.vpcf_c"] = (
+            payload(f"layers/{layer}.vpcf_c") if scene.snow else off
+        )
+    files[FLASH] = (
+        night[FLASH]
+        if scene.bolt == 1
+        else payload("layers/lightning.vpcf_c")
+        if scene.bolt
+        else off
+    )
+    return files
