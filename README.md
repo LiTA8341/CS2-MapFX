@@ -23,14 +23,11 @@
 
 ### 资源兼容
 
-v0.2.0 支持下列两版内层包。程序优先查找新版，导出与离线启动时校验完整 SHA-256。支持工坊分卷中的 `materials/map_visual_effects.vpk`。程序不会自动订阅或下载。
+本版仅支持工坊资源包 `2026.12.17-mapfx.3`。请在 Steam 中订阅工坊条目，下载完成后点击“重新检测”。程序不会自动订阅或下载。程序也能读取工坊分卷中的 `materials/map_visual_effects.vpk`，导出和离线启动前会校验内层包的 SHA-256。
 
-| 版本 | SHA-256 |
-| --- | --- |
-| 分层版 | `def96e84b68af428538239a9ed0951d4b2b0755d6a9344051bb402e75a736c8d` |
-| 旧版 | `5f1a93b60a4a1a024b8a08bf7ce8adc9cb3468209262beac08ebc028d4bf7aee` |
+内层包 SHA-256 为 `b96d24a8af7c59f1ecc59d5190fceb43629e1362c537618263086aa54403232d`。
 
-旧版仍可用原始天气、下雨、下雪积雪、夜间暴雨闪电、暴雨、暴风雨、雨夹雪、暴风雪、雷暴雨雪，反光单独调整。旧包不能导出的组合会提示更新。Steam 完成下载后，点击“重新检测”或手动选择新版。预设保持原有合成方式，在新版包上改动环境、地表或任一粒子后切换为分层合成。
+从菜单选择天气预设时使用该预设的地图配置。调整环境、地表或任一粒子后切换为分层合成，反光可单独调整。
 
 ### 预览版限制
 
@@ -60,7 +57,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py --map de_mirage --light night_storm --surface wet --rain 2 --snow 1 --bolt 1 --ground waxed_reflection --export "D:\Exports"
 ```
 
-`--light` 支持 day、rain、snow、night_storm，`--surface` 支持 dry、wet、snow。三个粒子参数分别使用 0、1、2。单独指定分层参数时，其余层默认为原始或关闭。也可用 `--weather sleet` 或 `--weather fx2.rain.wet.110` 指定起点，再用分层参数覆盖。未指定天气或分层参数时沿用旧版雪景。保留 `--ground` 作为反光选项，取值为 default、waxed_reflection、waxed_reflection_strong。
+`--light` 支持 day、rain、snow、night_storm，`--surface` 支持 dry、wet、snow。三个粒子参数分别使用 0、1、2。单独指定分层参数时，其余层默认为原始或关闭。也可用 `--weather sleet` 或 `--weather fx2.rain.wet.110` 指定起点，再用分层参数覆盖。未指定天气或分层参数时使用雪景预设。保留 `--ground` 作为反光选项，取值为 default、waxed_reflection、waxed_reflection_strong。
 
 运行离线测试和构建便携版
 

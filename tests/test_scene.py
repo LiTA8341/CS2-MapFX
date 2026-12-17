@@ -16,13 +16,10 @@ class SceneTests(unittest.TestCase):
             scene = Scene(*fields)
             self.assertEqual(decode(scene.encode()), scene)
             scenes.add(scene.encode())
-            if scene.token not in PRESETS.values():
-                with self.assertRaises(ValueError):
-                    scene.encode(legacy=True)
         self.assertEqual(len(scenes), 324)
         self.assertEqual(PRESETS.keys(), effects.WEATHER.keys())
         for key in PRESETS:
-            self.assertEqual(decode(key).encode(legacy=True), key)
+            self.assertEqual(decode(key).token, PRESETS[key])
         for token in ("fx2.day.day.000", "fx2.day.dry.001\n", "fx2.rain.wet.301", "../bad"):
             with self.assertRaises(ValueError):
                 decode(token)
@@ -77,7 +74,7 @@ class SceneTests(unittest.TestCase):
                 key = f"particles/insight_weather/flakes_{suffix}.vpcf_c"
                 self.assertEqual(result[key] == b"scene_v2/off.vpcf_c", not snow)
 
-    def test_prefer_new_workshop_over_old_loose(self):
+    def test_discovery_skips_incompatible_loose_pack(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = root / "steamapps/workshop/content/730/3856473030"
@@ -86,29 +83,23 @@ class SceneTests(unittest.TestCase):
             old = root / archive.PACK_NAME
             old.write_bytes(b"a")
             new.write_bytes(b"bb")
-            with (
-                patch.dict(archive.PACK_HASHES, {1: "a", 2: "b"}),
-                patch.object(session, "LAYERED_BYTES", 2),
-            ):
+            with patch.object(archive, "PACK_BYTES", 2):
                 self.assertEqual(session.discover([root], root)[1], new)
                 new.unlink()
-                self.assertEqual(session.discover([root], root)[1], old)
+                self.assertIsNone(session.discover([root], root)[1])
 
-    def test_no_silent_downgrade(self):
+    def test_explicit_scene_and_named_preset_take_separate_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "scene"
             with (
-                patch("mapfx.effects.stage_weather", return_value={}) as legacy,
-                patch("mapfx.effects.stage_scene", return_value={}) as current,
+                patch("mapfx.effects.stage_weather", return_value={}) as preset,
+                patch("mapfx.effects.stage_scene", return_value={}) as scene,
             ):
-                pack = type("Fake", (), {"layered": False})()
-                with self.assertRaisesRegex(ValueError, "新版"):
-                    effects.compose(pack, None, out, "de_cache", "fx2.day.wet.211", "default")
-                self.assertFalse(out.exists())
-                effects.compose(pack, None, out, "de_cache", "fx2.rain.wet.100", "default")
-                legacy.assert_called_once()
-                pack.layered = True
+                pack = object()
+                effects.compose(pack, None, Path(tmp) / "preset", "de_cache", "rain", "default")
+                preset.assert_called_once()
+                scene.assert_not_called()
                 effects.compose(
-                    pack, None, Path(tmp) / "new", "de_cache", "fx2.rain.wet.100", "default"
+                    pack, None, Path(tmp) / "scene", "de_cache", "fx2.rain.wet.100", "default"
                 )
-                current.assert_called_once()
+                scene.assert_called_once()
+                preset.assert_called_once()

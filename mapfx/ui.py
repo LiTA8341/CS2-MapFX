@@ -9,7 +9,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
-from .archive import LAYERED_BYTES, pack_size
+from .archive import pack_size
 from .effects import GROUND, MAPS, WEATHER
 from .preview import Preview
 from .scene import LEVEL, LIGHT, SURFACE, decode
@@ -46,8 +46,6 @@ class Window:
         self.values = ["de_dust2", "snow", "default"]
         self.tiles = []
         self.known = False
-        self.legacy = False
-        self.compatible = True
         self.preset = tk.StringVar()
         self.mode = tk.StringVar(value="未选择资源包")
         self.status = tk.StringVar(value="正在查找本机资源…" if scan else "请选择资源包")
@@ -302,30 +300,19 @@ class Window:
         )
         self.summary.configure(text=" · ".join(summary))
         self.canvas.set(name, scene, list(GROUND).index(finish))
-        self.compatible = True
-        if self.legacy and weather not in WEATHER:
-            try:
-                scene.encode(legacy=True)
-            except ValueError:
-                self.compatible = False
-        if not self.compatible:
-            self.mode.set("此组合需新版资源包，旧包可从上方选择预设")
-        elif self.legacy:
-            self.mode.set("旧版资源包  ·  可用原预设及独立反光")
-        elif self.paths["pack"]:
+        if self.paths["pack"]:
             self.mode.set(
                 "分层资源包  ·  导出或启动时校验完整性"
                 if self.known
-                else "未识别资源包，请重新选择"
+                else "资源包不匹配，请更新工坊资源包或重新选择"
             )
         else:
             self.mode.set("可先调整示意图，再选择资源包")
         if self.known and weather == "default" and finish == "default":
             self.mode.set("请选择至少一项效果，再导出或离线启动")
-        self.hint.configure(fg=MINT if self.compatible and self.known else "#f4bd79")
+        self.hint.configure(fg=MINT if self.known else "#f4bd79")
         enabled = (
-            self.compatible
-            and self.known
+            self.known
             and self.paths["game"]
             and self.paths["pack"]
             and (weather != "default" or finish != "default")
@@ -337,10 +324,10 @@ class Window:
     def set_path(self, key, path):
         self.paths[key] = str(path or "")
         if key == "pack":
-            self.legacy = self.known = False
+            self.known = False
             if path:
                 try:
-                    self.legacy = pack_size(Path(path)) != LAYERED_BYTES
+                    pack_size(Path(path))
                     self.known = True
                 except (OSError, ValueError, struct.error):
                     pass

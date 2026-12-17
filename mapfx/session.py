@@ -12,7 +12,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from .archive import LAYERED_BYTES, PACK_NAME, Pack, pack_size, require
+from .archive import PACK_NAME, Pack, pack_size, require
 from .effects import GROUND, MAPS, compose
 from .scene import decode
 
@@ -59,21 +59,20 @@ def discover(libraries=None, app=None):
             if getattr(sys, "frozen", False)
             else Path(__file__).resolve().parents[1]
         )
-    game = pack = None
+    game = None
     for root in roots:
         try:
             game = normalize_game(root)
             break
         except (OSError, ValueError):
             pass
-    # A loose legacy file next to the app must not hide a newer Workshop copy.
+    local = app / PACK_NAME
     try:
-        if (app / PACK_NAME).is_file():
-            pack = app / PACK_NAME
-            if pack_size(pack) == LAYERED_BYTES:
-                return game, pack
+        if local.is_file():
+            pack_size(local)
+            return game, local
     except (OSError, ValueError, struct.error):
-        pack = None
+        pass
     for root in roots:
         workshop = root / "steamapps/workshop/content/730"
         for item in workshop.glob("*"):
@@ -87,12 +86,11 @@ def discover(libraries=None, app=None):
                 try:
                     if not candidate.is_file():
                         continue
-                    if pack_size(candidate) == LAYERED_BYTES:
-                        return game, candidate
-                    pack = pack or candidate
+                    pack_size(candidate)
+                    return game, candidate
                 except (OSError, ValueError, struct.error):
                     continue
-    return game, pack
+    return game, None
 
 
 def launch_args(csgo, folder, name, weather, ground, demo=None):

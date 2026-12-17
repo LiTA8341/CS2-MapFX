@@ -17,11 +17,8 @@ HEADER = struct.Struct("<7I")
 RECORD = struct.Struct("<IHHIIH")
 INLINE = 0x7FFF
 SIGNATURE = 0x55AA1234
-LAYERED_BYTES = 307871108
-PACK_HASHES = {
-    287171795: "5f1a93b60a4a1a024b8a08bf7ce8adc9cb3468209262beac08ebc028d4bf7aee",
-    LAYERED_BYTES: "def96e84b68af428538239a9ed0951d4b2b0755d6a9344051bb402e75a736c8d",
-}
+PACK_BYTES = 329793498
+PACK_SHA256 = "b96d24a8af7c59f1ecc59d5190fceb43629e1362c537618263086aa54403232d"
 PACK_NAME = "map_visual_effects.vpk"
 NESTED = ("materials/" + PACK_NAME, PACK_NAME)
 BLOCK = 2**20
@@ -163,15 +160,15 @@ class VPK:
 
 def inner_key(outer):
     for key in NESTED:
-        if key in outer.entries and outer.entries[key].size in PACK_HASHES:
+        if key in outer.entries and outer.entries[key].size == PACK_BYTES:
             return key
-    raise ValueError("没有找到兼容的 Map Visual Effects Pack。")
+    raise ValueError("资源包版本不匹配，请更新工坊资源包。")
 
 
 def pack_size(path):
     """Lightweight format hint only. Pack always checks the full payload hash."""
     size = path.stat().st_size
-    if size in PACK_HASHES:
+    if size == PACK_BYTES:
         return size
     outer = VPK(path, set(NESTED))
     return outer.entries[inner_key(outer)].size
@@ -182,16 +179,14 @@ class Pack:
 
     def __init__(self, path, temp):
         size = path.stat().st_size
-        if size not in PACK_HASHES:
+        if size != PACK_BYTES:
             outer = VPK(path, set(NESTED))
             name = inner_key(outer)
-            size = outer.entries[name].size
             path = temp / PACK_NAME
             with path.open("xb") as f:
                 for data in outer.blocks(name):
                     f.write(data)
-        require(file_hash(path) == PACK_HASHES[size], "资源包版本不匹配或下载损坏。")
-        self.layered = size == LAYERED_BYTES
+        require(file_hash(path) == PACK_SHA256, "资源包版本不匹配或下载损坏。")
         self.archive = VPK(path)
         self.files = json.loads(self.archive.read("mapfx/index.json"))["files"]
 

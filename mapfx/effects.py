@@ -160,7 +160,7 @@ def compose(pack: Pack, csgo: Path, folder: Path, name, weather, ground, progres
     require(name in MAPS and ground in GROUND, "无法识别的地图或反光档位。")
     scene = decode(weather)
     if weather not in WEATHER:
-        weather = scene.encode(legacy=not pack.layered)
+        weather = scene.encode()
     require(weather != "default" or ground != "default", "请至少选择一项场景效果。")
     folder.mkdir()
     files = {}

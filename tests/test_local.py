@@ -41,9 +41,8 @@ class LocalTests(unittest.TestCase):
         )
         part.write_bytes(self.pack[2:])
         with (
-            patch.dict(
-                archive.PACK_HASHES, {len(self.pack): hashlib.sha256(self.pack).hexdigest()}
-            ),
+            patch.object(archive, "PACK_BYTES", len(self.pack)),
+            patch.object(archive, "PACK_SHA256", hashlib.sha256(self.pack).hexdigest()),
         ):
             self.assertEqual(discover([self.root], self.root), (None, outer))
             self.assertEqual(Pack(outer, self.root).files, {})
@@ -51,11 +50,23 @@ class LocalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             VPK(outer).read(archive.NESTED[0])
 
+    def test_unsupported_workshop_payload_is_not_selected(self):
+        folder = self.root / "steamapps/workshop/content/730/3856473030"
+        folder.mkdir(parents=True)
+        path = folder / "3856473030_dir.vpk"
+        path.write_bytes(single(b"materials", b"map_visual_effects", b"vpk", self.pack))
+        with patch.object(archive, "PACK_BYTES", len(self.pack) + 1):
+            self.assertIsNone(discover([self.root], self.root)[1])
+            with self.assertRaisesRegex(ValueError, "资源包版本不匹配"):
+                Pack(path, self.root)
+        self.assertFalse((self.root / archive.PACK_NAME).exists())
+
     def test_bad_package(self):
         path = self.root / "broken.vpk"
         path.write_bytes(self.pack)
         with (
-            patch.dict(archive.PACK_HASHES, {len(self.pack): "bad"}),
+            patch.object(archive, "PACK_BYTES", len(self.pack)),
+            patch.object(archive, "PACK_SHA256", "bad"),
             self.assertRaises(ValueError),
         ):
             Pack(path, self.root)

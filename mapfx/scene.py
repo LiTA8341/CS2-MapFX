@@ -41,14 +41,9 @@ class Scene:
     def token(self):
         return f"{self.light}.{self.surface}.{self.rain}{self.snow}{self.bolt}"
 
-    def encode(self, legacy=False):
+    def encode(self):
         if self.token == PRESETS["default"]:
             return "default"
-        if legacy:
-            for key, token in PRESETS.items():
-                if token == self.token:
-                    return key
-            raise ValueError("此组合需要新版工坊资源包，请更新或选择旧版预设。")
         return "fx2." + self.token
 
     def profile(self, catalog):
