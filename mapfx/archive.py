@@ -19,6 +19,8 @@ INLINE = 0x7FFF
 SIGNATURE = 0x55AA1234
 PACK_BYTES = 329793498
 PACK_SHA256 = "b96d24a8af7c59f1ecc59d5190fceb43629e1362c537618263086aa54403232d"
+# Keep the previous Workshop pack readable through the update.
+FROST_PACK = (338969374, "cca8d90420f94e8b5c2544c143cbafc5e39ad822d4605fe373baf178127d9d46")
 PACK_NAME = "map_visual_effects.vpk"
 NESTED = ("materials/" + PACK_NAME, PACK_NAME)
 BLOCK = 2**20
@@ -158,9 +160,13 @@ class VPK:
         return b"".join(self.blocks(key))
 
 
+def pack_sizes():
+    return (PACK_BYTES, FROST_PACK[0])
+
+
 def inner_key(outer):
     for key in NESTED:
-        if key in outer.entries and outer.entries[key].size == PACK_BYTES:
+        if key in outer.entries and outer.entries[key].size in pack_sizes():
             return key
     raise ValueError("资源包版本不匹配，请更新工坊资源包。")
 
@@ -168,7 +174,7 @@ def inner_key(outer):
 def pack_size(path):
     """Lightweight format hint only. Pack always checks the full payload hash."""
     size = path.stat().st_size
-    if size == PACK_BYTES:
+    if size in pack_sizes():
         return size
     outer = VPK(path, set(NESTED))
     return outer.entries[inner_key(outer)].size
@@ -179,14 +185,15 @@ class Pack:
 
     def __init__(self, path, temp):
         size = path.stat().st_size
-        if size != PACK_BYTES:
+        if size not in pack_sizes():
             outer = VPK(path, set(NESTED))
             name = inner_key(outer)
             path = temp / PACK_NAME
             with path.open("xb") as f:
                 for data in outer.blocks(name):
                     f.write(data)
-        require(file_hash(path) == PACK_SHA256, "资源包版本不匹配或下载损坏。")
+        identity = (path.stat().st_size, file_hash(path))
+        require(identity in ((PACK_BYTES, PACK_SHA256), FROST_PACK), "资源包版本不匹配或下载损坏。")
         self.archive = VPK(path)
         self.files = json.loads(self.archive.read("mapfx/index.json"))["files"]
 

@@ -46,18 +46,33 @@ class Scene:
             return "default"
         return "fx2." + self.token
 
+    @property
+    def needs_frost_variant(self):
+        # Rain takes precedence over player frost, even under winter lighting.
+        winter = self.light == "snow"
+        frost = not self.rain and (winter or self.snow > 0 or self.surface == "snow")
+        return frost != winter
+
     def profile(self, catalog):
         # Only rain changes rain traces. The other emitters can use the off particle.
         hosts = 7 if self.rain else 6
         mask = hosts + (8 if self.surface == "snow" else 0)
         pair = f"{self.light}-{self.surface}"
-        output = catalog["outputs"][f"{pair}-{hosts}"]
+        variant = catalog
+        if self.needs_frost_variant and "frost_variants" in catalog:
+            variant = catalog["frost_variants"]
+            require(isinstance(variant, dict) and variant.get("schema_version") == 1,
+                    "请更新结霜资源。")
+        output = variant["outputs"][f"{pair}-{hosts}"]
+        entity = variant["entities"][f"{self.light}-{mask}"]
+        if variant is not catalog:
+            require(entity.get("status") == "validated", "结霜资源尚未验证。")
         require(output.get("status") == "validated", "该地图组合尚未验证。")
         return dict(
             status=output["status"],
             main_source={**catalog["source"], **output},
             loose_outer_replacements=[
-                catalog["entities"][f"{self.light}-{mask}"],
+                entity,
                 *catalog["ground"][pair],
             ],
         )

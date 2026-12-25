@@ -98,16 +98,17 @@ def rebuild(csgo, destination, name, primary, payload):
     for profile in [primary, *primary.get("source_variants", [])]:
         info = profile["main_source"]
         if (
-            profile["status"] == "validated"
-            and info["source_package_size"] == path.stat().st_size
+            info["source_package_size"] == path.stat().st_size
             and digest == info["source_package_sha256"]
         ):
+            require(profile["status"] == "validated", "该地图组合尚未验证。")
             break
     else:
         raise ValueError(f"{MAPS[name]} 的本机地图版本与资源包不匹配，请等待适配。")
     original = VPK(path)
     replacements = {}
     for row in profile["loose_outer_replacements"]:
+        require(row.get("status") == "validated", "地图替换资源尚未验证。")
         key = row["entry_path"]
         src = checked(original.read(key), row["original_sha256"])
         rel = row["payload_relative_path"]
