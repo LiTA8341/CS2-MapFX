@@ -19,8 +19,9 @@ INLINE = 0x7FFF
 SIGNATURE = 0x55AA1234
 PACK_BYTES = 329793498
 PACK_SHA256 = "b96d24a8af7c59f1ecc59d5190fceb43629e1362c537618263086aa54403232d"
-# Keep the previous Workshop pack readable through the update.
+# Inner VPK identities, independent of how Steam splits the Workshop volumes.
 FROST_PACK = (338969374, "cca8d90420f94e8b5c2544c143cbafc5e39ad822d4605fe373baf178127d9d46")
+WEATHER_PACK = (835430257, "61e51b609778d56a7f8490a175567a07277be8633b24b96b0c7f7819f3c41259")
 PACK_NAME = "map_visual_effects.vpk"
 NESTED = ("materials/" + PACK_NAME, PACK_NAME)
 BLOCK = 2**20
@@ -160,8 +161,12 @@ class VPK:
         return b"".join(self.blocks(key))
 
 
+def supported_packs():
+    return ((PACK_BYTES, PACK_SHA256), FROST_PACK, WEATHER_PACK)
+
+
 def pack_sizes():
-    return (PACK_BYTES, FROST_PACK[0])
+    return tuple(size for size, _ in supported_packs())
 
 
 def inner_key(outer):
@@ -193,7 +198,8 @@ class Pack:
                 for data in outer.blocks(name):
                     f.write(data)
         identity = (path.stat().st_size, file_hash(path))
-        require(identity in ((PACK_BYTES, PACK_SHA256), FROST_PACK), "资源包版本不匹配或下载损坏。")
+        require(identity in supported_packs(), "资源包版本不匹配或下载损坏。")
+        self.weather_layers = identity == WEATHER_PACK
         self.archive = VPK(path)
         self.files = json.loads(self.archive.read("mapfx/index.json"))["files"]
 

@@ -43,7 +43,9 @@ def sections(model):
 
 def apply_delta(model, delta, size):
     reader = io.BytesIO(delta)
-    require(exact(reader, 5) == b"SPHY\1", "不支持的积雪补丁格式。")
+    kind = exact(reader, 5)
+    require(kind in (b"SPHY\1", b"WPHY\1"), "不支持的地表物理补丁格式。")
+    encoder = zstd.ZstdCompressor(level=3 if kind == b"WPHY\1" else 5)
     result = bytearray()
     for index, source in enumerate(sections(model)):
         (length,) = struct.unpack("<I", exact(reader, 4))
@@ -63,6 +65,6 @@ def apply_delta(model, delta, size):
             )
             require(len(decoded) == expected, "积雪补丁解码失败。")
             buf.extend(decoded)
-        result.extend(buf if index in (0, 4) else zstd.ZstdCompressor(level=5).compress(buf))
+        result.extend(buf if index in (0, 4) else encoder.compress(buf))
     require(len(result) == size and not reader.read(1), "雪地物理数据校验失败。")
     return result

@@ -22,6 +22,9 @@ def parse_args(args=None):
     parser.add_argument("--weather", help="旧预设或 fx2 场景编码")
     parser.add_argument("--light", choices=LIGHT)
     parser.add_argument("--surface", choices=SURFACE)
+    parser.add_argument(
+        "--dynamic-shadows", action="store_true", default=None, help="在夜景中开启动态投影"
+    )
     for field in ("rain", "snow", "bolt"):
         parser.add_argument("--" + field, choices=LEVEL, type=int)
     parser.add_argument("--ground", choices=GROUND, default="default")
@@ -29,7 +32,7 @@ def parse_args(args=None):
     options = parser.parse_args(args)
     override = {
         k: getattr(options, k)
-        for k in ("light", "surface", "rain", "snow", "bolt")
+        for k in ("light", "surface", "rain", "snow", "bolt", "dynamic_shadows")
         if getattr(options, k) is not None
     }
     try:

@@ -50,6 +50,38 @@ class LocalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             VPK(outer).read(archive.NESTED[0])
 
+    def test_weather_pack_direct_and_split_volume(self):
+        item = self.root / "steamapps/workshop/content/730/3856473030"
+        item.mkdir(parents=True)
+        outer = item / "3856473030_dir.vpk"
+        part = item / "3856473030_000.vpk"
+        outer.write_bytes(
+            single(b"materials", b"map_visual_effects", b"vpk", self.pack, external=True)
+        )
+        part.write_bytes(self.pack[2:])
+        pin = (len(self.pack), hashlib.sha256(self.pack).hexdigest())
+        with patch.object(archive, "WEATHER_PACK", pin):
+            self.assertEqual(discover([self.root], self.root), (None, outer))
+            self.assertEqual(archive.pack_size(outer), pin[0])
+            self.assertEqual(Pack(outer, self.root).files, {})
+            inner = self.root / archive.PACK_NAME
+            self.assertEqual(archive.pack_size(inner), pin[0])
+            self.assertEqual(Pack(inner, self.root).files, {})
+            inner.write_bytes(self.pack[:-1] + bytes([self.pack[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "资源包版本不匹配"):
+                Pack(inner, self.root)
+
+    def test_pack_size_and_hash_must_match_the_same_release(self):
+        path = self.root / archive.PACK_NAME
+        path.write_bytes(self.pack)
+        digest = hashlib.sha256(self.pack).hexdigest()
+        with (
+            patch.object(archive, "FROST_PACK", (len(self.pack) + 1, digest)),
+            patch.object(archive, "WEATHER_PACK", (len(self.pack), "0" * 64)),
+            self.assertRaisesRegex(ValueError, "资源包版本不匹配"),
+        ):
+            Pack(path, self.root)
+
     def test_unsupported_workshop_payload_is_not_selected(self):
         folder = self.root / "steamapps/workshop/content/730/3856473030"
         folder.mkdir(parents=True)

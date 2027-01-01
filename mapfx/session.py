@@ -111,7 +111,8 @@ def launch_args(csgo, folder, name, weather, ground, demo=None):
         "+sv_lan",
         "1",
     ]
-    night = decode(weather).light == "night_storm"
+    scene = decode(weather)
+    night = scene.light == "night_storm"
     if night or ground != "default":
         args.extend(
             [
@@ -127,6 +128,8 @@ def launch_args(csgo, folder, name, weather, ground, demo=None):
                 "1",
             ]
         )
+    if scene.dynamic_shadows:
+        args.extend(["+lb_dynamic_shadow_resolution_base_cmp_shadowmapsize", "1"])
     if demo:
         args.extend(["+playdemo", str(folder / "mapfx_replay.dem")])
     else:

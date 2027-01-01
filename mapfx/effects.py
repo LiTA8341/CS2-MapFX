@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import io
 import tarfile
+from dataclasses import replace
 from pathlib import Path
 
 from .archive import VPK, Pack, build_map, check_key, file_hash, require, sha
+from .layers import (
+    FOOTSTEPS,
+    add_surface_files,
+    adjust_highlights,
+    layer_files,
+    restore_model,
+    sand,
+)
 from .scene import decode
 from .snow import apply_delta
 
@@ -115,6 +124,8 @@ def rebuild(csgo, destination, name, primary, payload):
         if delta := row.get("physics_delta"):
             patch = checked(payload(rel + ".delta"), delta["sha256"])
             body = apply_delta(src, patch, row["payload_size"])
+        elif model := row.get("model_delta"):
+            body = restore_model(src, payload(rel), model)
         else:
             body = payload(rel)
         replacements[key] = checked(body, row["payload_sha256"])
@@ -137,16 +148,21 @@ def rain_effects(pack, csgo, name):
     return files
 
 
-def overcast(csgo, name):
-    files = {}
-    source = "lighting/postprocessing/de_train_prefab/de_train_postprocess.vpost_c"
+def post_path(name):
     target = {
         "de_ancient": "de_ancient_postprocess_v1",
         "de_nuke": "de_nuke_post",
         "de_mirage": "de_mirage",
     }.get(name, name + "_prefab")
-    package = VPK(csgo / "pak01_dir.vpk", {source})
-    files[f"lighting/postprocessing/{name}_prefab/{target}.vpost_c"] = package.read(source)
+    return f"lighting/postprocessing/{name}_prefab/{target}.vpost_c"
+
+
+def overcast(csgo, name, *, sand_only=False):
+    files = {}
+    if not sand_only:
+        source = "lighting/postprocessing/de_train_prefab/de_train_postprocess.vpost_c"
+        package = VPK(csgo / "pak01_dir.vpk", {source})
+        files[post_path(name)] = package.read(source)
     if name != "de_cache":
         blank = "materials/models/editor/editor_transparent.vmat_c"
         clear = VPK(csgo.parent / "core" / "pak01_dir.vpk", {blank}).read(blank)
@@ -163,6 +179,8 @@ def compose(pack: Pack, csgo: Path, folder: Path, name, weather, ground, progres
     if weather not in WEATHER:
         weather = scene.encode()
     require(weather != "default" or ground != "default", "请至少选择一项场景效果。")
+    if scene.light == "sand" or scene.surface == "soaked" or scene.dynamic_shadows:
+        require(pack.weather_layers, "请选择 2027.01.01-mapfx.5 工坊资源包以使用新效果。")
     folder.mkdir()
     files = {}
     if weather != "default":
@@ -181,8 +199,11 @@ def compose(pack: Pack, csgo: Path, folder: Path, name, weather, ground, progres
     for key, body in files.items():
         check_key(key)
         require(
-            key.startswith(("materials/", "particles/", "models/", "lighting/"))
-            and key.endswith((".vmat_c", ".vmdl_c", ".vtex_c", ".vpcf_c", ".vpost_c")),
+            (
+                key.startswith(("materials/", "particles/", "models/", "lighting/"))
+                and key.endswith((".vmat_c", ".vmdl_c", ".vtex_c", ".vpcf_c", ".vpost_c"))
+            )
+            or (key in FOOTSTEPS and pack.weather_layers and scene.surface in ("wet", "soaked")),
             "资源类型超出范围。",
         )
         target = folder / key
@@ -213,7 +234,6 @@ BOLT = "materials/nightstorm/bolt.vtex_c"
 
 def stage_scene(pack, csgo, folder, name, scene):
     catalog = pack.json(f"weather_effects/scene_v2/{name}.json")
-    profile = scene.profile(catalog)
     winter = snow_files(pack, name) if "snow" in (scene.light, scene.surface) else {}
 
     def payload(key):
@@ -221,8 +241,23 @@ def stage_scene(pack, csgo, folder, name, scene):
             return winter[key[5:]]
         return pack.read("weather_effects/" + key)
 
+    if scene.light == "sand":
+        profile, files = sand(pack, name, catalog, payload, SKIES[name], post_path(name), FLASH)
+        files.update(overcast(csgo, name, sand_only=True))
+        rebuild(csgo, folder, name, profile, payload)
+        return files
+
+    base = replace(scene, surface="wet") if scene.surface == "soaked" else scene
+    profile = base.profile(catalog)
+    visual, audio = {}, {}
+    if pack.weather_layers:
+        visual, audio = layer_files(name, scene, profile, payload, pack)
     rebuild(csgo, folder, name, profile, payload)
-    return scene_visuals(pack, csgo, name, scene, winter, payload)
+    files = scene_visuals(pack, csgo, name, base, winter, payload)
+    add_surface_files(files, payload, visual, audio)
+    if name == "de_anubis" and scene.light == "rain" and scene.surface == "soaked":
+        files[post_path(name)] = adjust_highlights(files[post_path(name)])
+    return files
 
 
 def scene_visuals(pack, csgo, name, scene, winter, payload):

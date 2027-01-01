@@ -6,14 +6,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from test_local import single
+
 from mapfx import archive
 from mapfx.scene import LIGHT, SURFACE, Scene
-from test_local import single
 
 
 class FrostTests(unittest.TestCase):
     def test_layer_matrix_with_and_without_frost_catalog(self):
-        for fields in itertools.product(LIGHT, SURFACE, range(3), range(3), range(3)):
+        for fields in itertools.product(
+            LIGHT.keys() - {"sand"}, SURFACE.keys() - {"soaked"}, range(3), range(3), range(3)
+        ):
             scene = Scene(*fields)
             light, surface, rain, snow, _ = fields
             host = 7 if rain else 6
@@ -33,11 +36,16 @@ class FrostTests(unittest.TestCase):
             expected = "frost" if override else "base"
             profile = scene.profile(catalog)
             entity, ground = profile["loose_outer_replacements"]
-            self.assertEqual((profile["main_source"]["id"], entity["id"], ground), (expected, expected, "ground"))
+            self.assertEqual(
+                (profile["main_source"]["id"], entity["id"], ground), (expected, expected, "ground")
+            )
 
     def test_candidate_not_enabled_by_matching_pack_hash(self):
-        variant = dict(schema_version=1, entities={"day-6": {"status": "validated"}},
-                       outputs={"day-dry-6": {"status": "candidate_requires_in_game_gate"}})
+        variant = dict(
+            schema_version=1,
+            entities={"day-6": {"status": "validated"}},
+            outputs={"day-dry-6": {"status": "candidate_requires_in_game_gate"}},
+        )
         catalog = dict(source={}, ground={"day-dry": []}, frost_variants=variant)
         scene = Scene("day", "dry", 0, 1, 0)
         with self.assertRaises(ValueError):

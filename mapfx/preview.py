@@ -11,7 +11,25 @@ PALETTES = {
     "rain": ("#364e69", "#bbced6", "#687d91", "#d9fbff", "#667283"),
     "snow": ("#739abc", "#f0fcff", "#8294aa", "#f6f1ce", "#96a2ae"),
     "night_storm": ("#101631", "#635d90", "#302e50", "#ffc074", "#262745"),
+    "sand": ("#906443", "#f3ca88", "#bd8754", "#ffeab9", "#ad8560"),
 }
+# One lighting option with a local palette for each environment.
+SAND_STYLES = {
+    "de_inferno": ("陶土色扬尘", ("#726059", "#dfbeaa", "#ac6f59", "#ffdab4", "#8a7470")),
+    "de_ancient": ("白雾", ("#8498a0", "#e7eeee", "#83988d", "#f5ffff", "#758884")),
+    "de_nuke": ("青灰薄雾", ("#475e6a", "#afc6c5", "#5b7987", "#d5e9e4", "#536976")),
+    "de_cache": ("青灰薄雾", ("#476367", "#95c5c2", "#687e79", "#cee5df", "#536768")),
+}
+
+
+def sand_style(name):
+    return SAND_STYLES[name][0] if name in SAND_STYLES else "橘黄扬沙"
+
+
+def palette(name, light):
+    if light == "sand" and name in SAND_STYLES:
+        return SAND_STYLES[name][1]
+    return PALETTES[light]
 
 
 def blend(a, b, t):
@@ -58,15 +76,16 @@ class Preview(tk.Canvas):
         self.delete("all")
         name, scene, finish = self.current
         rng = random.Random(name)
-        top, sky, wall, gold, road = PALETTES[scene.light]
+        top, sky, wall, gold, road = palette(name, scene.light)
         dark = blend(wall, "#0b1728", 0.47)
         y = h * 0.67
-        wet = scene.surface == "wet"
+        wet = scene.surface in ("wet", "soaked")
+        soaked = scene.surface == "soaked" and name != "de_ancient"
         ice = scene.surface == "snow"
         if ice:
             road = blend("#effaff", sky, 0.25 if scene.light != "night_storm" else 0.67)
         elif wet:
-            road = blend(road, "#132238", 0.55)
+            road = blend(road, "#132238", 0.68 if soaked else 0.55)
 
         def box(x, y, u, v, c):
             self.create_rectangle(x, y, u, v, fill=c, outline="")
@@ -80,7 +99,7 @@ class Preview(tk.Canvas):
         if night:
             for x, z, r in self.dots[:28]:
                 box(x * w, z * h * 0.29, x * w + 1 + r, z * h * 0.29 + 1 + r, "#bdc6ec")
-        if scene.light != "rain":
+        if scene.light not in ("rain", "sand"):
             x, z = w * 0.61, h * 0.214
             for r, t in ((0.127, 0.11), (0.096, 0.18), (0.062, 0.95)):
                 d = h * r
@@ -118,6 +137,19 @@ class Preview(tk.Canvas):
             z = y + (h - y) * (i / 6) ** 2
             line(0, z, w, z, c=joint)
         gloss = (0, 0.48, 0.83)[finish]
+        if soaked:
+            # Broad reflections broken by the paving joints. Keep building positions
+            # independent of the number of highlights drawn on the road.
+            ripples = random.Random(name + "-surface")
+            for center in (0.27, 0.40, 0.59, 0.75):
+                tint = gold if night else sky
+                for i in range(30):
+                    scale = i / 30
+                    x = w * (center + (center - 0.5) * scale * 0.55)
+                    z = y + scale * (h - y)
+                    width = w * ripples.uniform(0.012, 0.052) * (1 + scale)
+                    color = blend(road, tint, (0.41 - 0.25 * scale) * (1 + gloss * 0.4))
+                    line(x - width, z, x + width, z, c=color, n=2)
         if wet or finish:
             for _ in range(86):
                 x = rng.random() * w
@@ -181,9 +213,25 @@ class Preview(tk.Canvas):
             self.clock += min(0.09, now - self.last)
         self.last = now
         t = self.clock
-        _, scene, _ = self.current
+        name, scene, _ = self.current
         w, h = self.winfo_width(), self.winfo_height()
         self.delete("weather")
+        if scene.light == "sand":
+            _, horizon, wall, accent, _ = palette(name, scene.light)
+            tint = blend(wall, accent, 0.56)
+            for x, y, r in self.dots[:54]:
+                # Different speeds and offsets prevent parallel rows of grains.
+                phase = 2 * math.pi * y
+                a = (x + t * (0.074 + 0.12 * r) + 0.018 * math.sin(t + phase)) % 1 * w
+                b = (0.16 + y * 0.75 + 0.024 * math.sin(t * 1.4 + x * 11)) * h
+                self.create_line(
+                    a,
+                    b,
+                    a + 1 + 2 * r,
+                    b - 0.5,
+                    fill=tint if r < 0.65 else horizon,
+                    tags="weather",
+                )
         # No full-frame flashes. The bolt fades against the sky.
         if scene.bolt:
             period = 5.2 if scene.bolt == 1 else 3.3
@@ -219,5 +267,6 @@ class Preview(tk.Canvas):
             b = (y + t * (0.09 + 0.16 * r)) % 1 * h
             d = 1.4 + 3 * r * r
             self.create_oval(a, b, a + d, b + d, outline="", fill="#fafcff", tags="weather")
-        if self.winfo_ismapped() and not self.paused and (scene.rain or scene.snow or scene.bolt):
+        animated = scene.rain or scene.snow or scene.bolt or scene.light == "sand"
+        if self.winfo_ismapped() and not self.paused and animated:
             self.timer = self.after(40, self.tick)

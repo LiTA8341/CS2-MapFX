@@ -9,9 +9,9 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
-from .archive import pack_size
+from .archive import WEATHER_PACK, pack_size
 from .effects import GROUND, MAPS, WEATHER
-from .preview import Preview
+from .preview import Preview, sand_style
 from .scene import LEVEL, LIGHT, SURFACE, decode
 from .session import discover, normalize_game, run
 
@@ -46,6 +46,7 @@ class Window:
         self.values = ["de_dust2", "snow", "default"]
         self.tiles = []
         self.known = False
+        self.extended = True  # A standalone illustration does not require a pack.
         self.preset = tk.StringVar()
         self.mode = tk.StringVar(value="未选择资源包")
         self.status = tk.StringVar(value="正在查找本机资源…" if scan else "请选择资源包")
@@ -152,6 +153,23 @@ class Window:
             group = tk.Frame(row, bg=PANEL)
             group.pack(side="left", fill="x", expand=True)
             self.group(group, field, options)
+        self.shadows = tk.BooleanVar(value=False)
+        self.shadow_toggle = tk.Checkbutton(
+            controls,
+            text="动态投影",
+            variable=self.shadows,
+            command=lambda: self.choose("dynamic_shadows", self.shadows.get()),
+            font=(FONT, 10),
+            bg=PANEL,
+            fg=TEXT,
+            selectcolor=ACTIVE,
+            activebackground=PANEL,
+            activeforeground=MINT,
+            disabledforeground=MUTED,
+            highlightthickness=0,
+            cursor="hand2",
+        )
+        self.buttons.append(self.shadow_toggle)
         self.hint = self.label(controls, "", 9, MINT)
         self.hint.configure(textvariable=self.mode)
         self.hint.pack(fill="x", pady=(6, 0))
@@ -161,6 +179,7 @@ class Window:
         def layout(width):
             compact = width < max(850, int(root.winfo_fpixels("1i") * 8.45))
             self.summary.configure(wraplength=max(180, (width if compact else width // 2) - 38))
+            self.hint.configure(wraplength=max(180, (width if compact else width // 2) - 38))
             self.line.configure(wraplength=max(120, width - 470))
             if compact == self.compact:
                 return
@@ -265,8 +284,18 @@ class Window:
         self.canvas.toggle()
         self.pause.configure(text="继续" if self.canvas.paused else "暂停")
 
-    def choose(self, field, key):
+    def locked(self, scene, field, key):
         if self.busy:
+            return True
+        if field == "dynamic_shadows":
+            return not self.extended or scene.light != "night_storm"
+        if not self.extended and (field, key) in (("light", "sand"), ("surface", "soaked")):
+            return True
+        return scene.light == "sand" and field in ("surface", "rain", "snow", "bolt")
+
+    def choose(self, field, key):
+        scene = decode(self.values[1])
+        if self.locked(scene, field, key):
             return
         if field == "map":
             self.values[0] = key
@@ -275,8 +304,12 @@ class Window:
         elif field == "finish":
             self.values[2] = key
         else:
-            scene = replace(decode(self.values[1]), **{field: key})
-            self.values[1] = scene.encode()
+            patch = {field: key}
+            if field == "light" and key != "night_storm":
+                patch["dynamic_shadows"] = False
+            if field == "light" and key == "sand":
+                patch.update(surface="dry", rain=0, snow=0, bolt=0)
+            self.values[1] = replace(scene, **patch).encode()
         self.refresh()
 
     def refresh(self):
@@ -286,13 +319,29 @@ class Window:
         for button, field, key in self.tiles:
             on = selected[field] == key
             button.configure(
+                state="disabled" if self.locked(scene, field, key) else "normal",
                 bg=ACTIVE if on else TILE,
                 fg=MINT if on else TEXT,
                 highlightbackground=MINT if on else TILE,
             )
+        self.shadows.set(scene.dynamic_shadows)
+        if scene.light == "night_storm":
+            if not self.shadow_toggle.winfo_manager():
+                self.shadow_toggle.pack(before=self.hint, anchor="w", padx=2, pady=(4, 0))
+            self.shadow_toggle.configure(
+                state="disabled" if self.locked(scene, "dynamic_shadows", True) else "normal"
+            )
+        else:
+            self.shadow_toggle.pack_forget()
         self.preset.set(WEATHER.get(weather, "自由组合") + "  ▾")
         self.caption.configure(text=MAPS[name] + "   /   动态示意")
-        summary = [LIGHT[scene.light], SURFACE[scene.surface], GROUND[finish]]
+        light = sand_style(name) if scene.light == "sand" else LIGHT[scene.light]
+        surface = SURFACE[scene.surface]
+        if name == "de_ancient" and scene.surface == "soaked":
+            surface = "全景湿润（本图沿用湿地）"
+        summary = [light, surface, GROUND[finish]]
+        if scene.dynamic_shadows:
+            summary.append("动态投影")
         summary.extend(
             label + LEVEL[level]
             for label, level in [("雨", scene.rain), ("雪", scene.snow), ("闪电", scene.bolt)]
@@ -300,19 +349,24 @@ class Window:
         )
         self.summary.configure(text=" · ".join(summary))
         self.canvas.set(name, scene, list(GROUND).index(finish))
-        if self.paths["pack"]:
-            self.mode.set(
-                "分层资源包  ·  导出或启动时校验完整性"
-                if self.known
-                else "资源包不匹配，请更新工坊资源包或重新选择"
-            )
-        else:
-            self.mode.set("可先调整示意图，再选择资源包")
-        if self.known and weather == "default" and finish == "default":
+        requires_new = scene.light == "sand" or scene.surface == "soaked" or scene.dynamic_shadows
+        incompatible = requires_new and not self.extended
+        if not self.paths["pack"]:
+            self.mode.set("当前仅显示示意图，导出或启动前请选择资源包")
+        elif not self.known:
+            self.mode.set("资源包不匹配，请更新工坊资源包或重新选择")
+        elif incompatible:
+            self.mode.set("所选效果需 mapfx.5，请更新资源包或切回原有效果")
+        elif not self.extended:
+            self.mode.set("旧版包仅支持原有效果。新增选项需 mapfx.5")
+        elif weather == "default" and finish == "default":
             self.mode.set("请选择至少一项效果，再导出或离线启动")
-        self.hint.configure(fg=MINT if self.known else "#f4bd79")
+        else:
+            self.mode.set("已识别 mapfx.5，导出或启动时校验完整性")
+        self.hint.configure(fg=MINT if self.known and self.extended else "#f4bd79")
         enabled = (
             self.known
+            and not incompatible
             and self.paths["game"]
             and self.paths["pack"]
             and (weather != "default" or finish != "default")
@@ -325,9 +379,10 @@ class Window:
         self.paths[key] = str(path or "")
         if key == "pack":
             self.known = False
+            self.extended = not path
             if path:
                 try:
-                    pack_size(Path(path))
+                    self.extended = pack_size(Path(path)) == WEATHER_PACK[0]
                     self.known = True
                 except (OSError, ValueError, struct.error):
                     pass
